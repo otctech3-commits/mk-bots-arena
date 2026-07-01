@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#000">
+<title>MK BOTS Arena</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;touch-action:none;font-family:system-ui}
+body{background:#111;overflow:hidden;color:#fff}
+#gameCanvas{display:block;background:linear-gradient(#1a1a2e,#16213e)}
+#ui{position:absolute;top:0;left:0;width:100%;pointer-events:none}
+.health-bar{position:absolute;top:12px;width:40%;height:24px;background:#000;border:2px solid #fff}
+#p1Health{left:5%}
+#p2Health{right:5%}
+.health-fill{height:100%;background:#e63946;transition:width 0.1s}
+#p2Health.health-fill{background:#457b9d}
+#timer{position:absolute;top:12px;left:50%;transform:translateX(-50%);font-size:28px;font-weight:700;text-shadow:0 2px 4px #000}
+#charName{position:absolute;top:40px;font-size:12px;font-weight:700}
+#p1Name{left:5%}
+#p2Name{right:5%;text-align:right}
+#controls{position:absolute;bottom:0;width:100%;height:35%;display:flex;pointer-events:auto}
+.dpad{width:40%;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr 1fr;gap:8px;padding:12px}
+.btn{background:#ffffff1a;border:2px solid #ffffff40;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:24px;user-select:none}
+.btn:active{background:#ffffff40}
+.actions{width:60%;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px}
+#menu{position:absolute;inset:0;background:#000e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}
+.char-select{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.char-btn{padding:12px 16px;background:#1a1a2e;border:2px solid #333;border-radius:8px;cursor:pointer}
+.char-btn.selected{border-color:#e63946;background:#e6394620}
+#adSlot{position:absolute;bottom:37%;left:50%;transform:translateX(-50%);width:320px;height:50px;background:#ffffff10;border:1px solid #ffffff20;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:11px;opacity:0.5}
+#watermark{position:absolute;bottom:36%;right:8px;font-size:10px;opacity:0.3;pointer-events:none}
+#roundText{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:48px;font-weight:900;text-shadow:0 4px 8px #000;display:none}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<div id="ui">
+  <div class="health-bar" id="p1Health"><div class="health-fill" id="p1Fill"></div></div>
+  <div class="health-bar" id="p2Health"><div class="health-fill" id="p2Fill"></div></div>
+  <div id="timer">99</div>
+  <div id="charName" id="p1Name">SCORPION</div>
+  <div id="charName" id="p2Name">SUB-ZERO</div>
+</div>
+
+<div id="adSlot">Your Ad 320x50</div>
+<div id="watermark">𝙈𝙆 BOTS</div>
+<div id="roundText">FIGHT!</div>
+
+<div id="controls">
+  <div class="dpad">
+    <div></div><div class="btn" id="up">↑</div><div></div>
+    <div class="btn" id="left">←</div><div></div><div class="btn" id="right">→</div>
+    <div></div><div class="btn" id="down">↓</div><div></div>
+  </div>
+  <div class="actions">
+    <div class="btn" id="punch">👊</div>
+    <div class="btn" id="kick">🦵</div>
+    <div class="btn" id="block">🛡️</div>
+    <div class="btn" id="skill">⚡</div>
+  </div>
+</div>
+
+<div id="menu">
+  <h1>𝙈𝙆 BOTS ARENA</h1>
+  <p>Select Fighter</p>
+  <div class="char-select">
+    <div class="char-btn selected" data-char="scorpion">SCORPION<br><small>Fire Chain</small></div>
+    <div class="char-btn" data-char="subzero">SUB-ZERO<br><small>Ice Blast</small></div>
+    <div class="char-btn" data-char="raiden">RAIDEN<br><small>Lightning</small></div>
+  </div>
+  <button class="btn" style="padding:16px 32px" onclick="startMatch()">FIGHT!</button>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W, H, groundY;
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  groundY = H * 0.65;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Fighter data
+const fighters = {
+  scorpion: { color:'#f4a261', skill:'fire', skillColor:'#e76f51', weapon:'kunai', speed:7, power:12 },
+  subzero: { color:'#a8dadc', skill:'ice', skillColor:'#457b9d', weapon:'ice', speed:6, power:14 },
+  raiden: { color:'#f1faee', skill:'lightning', skillColor:'#ffd60a', weapon:'staff', speed:8, power:10 }
+};
+
+let p1, p2, projectiles, keys, gameActive, timeLeft, selectedChar = 'scorpion';
+
+class Fighter {
+  constructor(x, isPlayer, charType) {
+    this.x = x; this.y = groundY - 80;
+    this.w = 50; this.h = 80;
+    this.vx = 0; this.vy = 0;
+    this.health = 100;
+    this.isPlayer = isPlayer;
+    this.facing = isPlayer? 1 : -1;
+    this.data = fighters[charType];
+    this.state = 'idle';
+    this.attackCooldown = 0;
+    this.blocking = false;
+    this.skillCooldown = 0;
+    this.charType = charType;
+  }
+
+  update() {
+    // Gravity
+    this.vy += 0.8;
+    this.y += this.vy;
+    if (this.y >= groundY - this.h) {
+      this.y = groundY - this.h;
+      this.vy = 0;
+    }
+
+    // Movement
+    this.x += this.vx;
+    this.x = Math.max(0, Math.min(W - this.w, this.x));
+
+    // Cooldowns
+    if (this.attackCooldown > 0) this.attackCooldown--;
+    if (this.skillCooldown > 0) this.skillCooldown--;
+
+    // AI for P2
+    if (!this.isPlayer && gameActive) this.ai();
+
+    // Friction
+    this.vx *= 0.8;
+  }
+
+  ai() {
+    const dist = p1.x - this.x;
+    if (Math.abs(dist) > 120) {
+      this.vx = dist > 0? 4 : -4;
+      this.facing = dist > 0? 1 : -1;
+    } else {
+      if (Math.random() < 0.02 && this.attackCooldown === 0) this.attack('punch');
+      if (Math.random() < 0.01 && this.skillCooldown === 0) this.useSkill();
+    }
+  }
+
+  move(dir) {
+    if (this.state!== 'idle') return;
+    this.vx = dir * this.data.speed;
+    this.facing = dir;
+  }
+
+  jump() {
+    if (this.y >= groundY - this.h - 5) this.vy = -18;
+  }
+
+  attack(type) {
+    if (this.attackCooldown > 0 || this.blocking) return;
+    this.state = 'attack';
+    this.attackCooldown = 20;
+    setTimeout(() => this.state = 'idle', 200);
+
+    // Hit detection
+    const opponent = this.isPlayer? p2 : p1;
+    const range = 70;
+    const hitbox = {
+      x: this.facing === 1? this.x + this.w : this.x - range,
+      y: this.y, w: range, h: this.h
+    };
+
+    if (opponent.x < hitbox.x + hitbox.w &&
+        opponent.x + opponent.w > hitbox.x &&
+       !opponent.blocking) {
+      opponent.takeDamage(type === 'punch'? this.data.power : this.data.power + 3);
+    }
+  }
+
+  useSkill() {
+    if (this.skillCooldown > 0) return;
+    this.skillCooldown = 120;
+    projectiles.push(new Projectile(
+      this.x + this.w/2,
+      this.y + this.h/2,
+      this.facing * 10,
+      this.data.skillColor,
+      this.isPlayer
+    ));
+  }
+
+  block(state) {
+    this.blocking = state;
+  }
+
+  takeDamage(dmg) {
+    const final = this.blocking? dmg * 0.2 : dmg;
+    this.health = Math.max(0, this.health - final);
+    updateHealthBars();
+    if (this.health <= 0) endRound(this.isPlayer? 'P2' : 'P1');
+  }
+
+  draw() {
+    // Body
+    ctx.fillStyle = this.data.color;
+    ctx.fillRect(this.x, this.y, this.w, this.h);
+
+    // Head
+    ctx.fillStyle = '#e5e5e5';
+    ctx.fillRect(this.x + 10, this.y, 30, 25);
+
+    // Weapon indicator
+    ctx.fillStyle = this.data.skillColor;
+    ctx.fillRect(this.x + (this.facing === 1? this.w : -10), this.y + 30, 10, 5);
+
+    // Blocking effect
+    if (this.blocking) {
+      ctx.strokeStyle = '#00f5ff';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(this.x - 5, this.y - 5, this.w + 10, this.h + 10);
+    }
+  }
+}
+
+class Projectile {
+  constructor(x, y, vx, color, isP1) {
+    this.x = x; this.y = y; this.vx = vx;
+    this.r = 8; this.color = color; this.isP1 = isP1;
+  }
+  update() {
+    this.x += this.vx;
+    const target = this.isP1? p2 : p1;
+    if (this.x > target.x && this.x < target.x + target.w &&
+        this.y > target.y && this.y < target.y + target.h) {
+      if (!target.blocking) target.takeDamage(15);
+      return true;
+    }
+    return this.x < 0 || this.x > W;
+  }
+  draw() {
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function startMatch() {
+  document.getElementById('menu').style.display = 'none';
+  p1 = new Fighter(100, true, selectedChar);
+  p2 = new Fighter(W - 150, false, 'subzero');
+  projectiles = [];
+  gameActive = true;
+  timeLeft = 99;
+  document.getElementById('p1Name').textContent = selectedChar.toUpperCase();
+  document.getElementById('p2Name').textContent = 'SUB-ZERO';
+  showRoundText('FIGHT!');
+  gameLoop();
+  startTimer();
+}
+
+function showRoundText(text) {
+  const el = document.getElementById('roundText');
+  el.textContent = text;
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 1000);
+}
+
+function startTimer() {
+  const interval = setInterval(() => {
+    if (!gameActive) return clearInterval(interval);
+    timeLeft--;
+    document.getElementById('timer').textContent = timeLeft;
+    if (timeLeft <= 0) {
+      endRound(p1.health > p2.health? 'P1' : 'P2');
+      clearInterval(interval);
+    }
+  }, 1000);
+}
+
+function endRound(winner) {
+  gameActive = false;
+  showRoundText(winner + ' WINS!');
+  setTimeout(() => {
+    document.getElementById('menu').style.display = 'flex';
+  }, 2000);
+}
+
+function updateHealthBars() {
+  document.getElementById('p1Fill').style.width = p1.health + '%';
+  document.getElementById('p2Fill').style.width = p2.health + '%';
+}
+
+function gameLoop() {
+  if (!gameActive) return;
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = '#0f0f1e';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#2a2a4e';
+  ctx.fillRect(0, groundY, W, H - groundY);
+
+  // Update
+  p1.update();
+  p2.update();
+
+  // Projectiles
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    if (projectiles[i].update()) projectiles.splice(i, 1);
+    else projectiles[i].draw();
+  }
+
+  // Draw
+  p1.draw();
+  p2.draw();
+
+  requestAnimationFrame(gameLoop);
+}
+
+// Controls
+const bindBtn = (id, fn) => {
+  const el = document.getElementById(id);
+  el.addEventListener('touchstart', e => { e.preventDefault(); fn(); });
+  el.addEventListener('mousedown', e => fn());
+};
+
+bindBtn('left', () => p1 && p1.move(-1));
+bindBtn('right', () => p1 && p1.move(1));
+bindBtn('up', () => p1 && p1.jump());
+bindBtn('punch', () => p1 && p1.attack('punch'));
+bindBtn('kick', () => p1 && p1.attack('kick'));
+bindBtn('skill', () => p1 && p1.useSkill());
+
+const blockBtn = document.getElementById('block');
+blockBtn.addEventListener('touchstart', e => { e.preventDefault(); p1 && p1.block(true); });
+blockBtn.addEventListener('touchend', e => p1 && p1.block(false));
+blockBtn.addEventListener('mousedown', e => p1 && p1.block(true));
+blockBtn.addEventListener('mouseup', e => p1 && p1.block(false));
+
+// Character select
+document.querySelectorAll('.char-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.char-btn').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    selectedChar = btn.dataset.char;
+  };
+});
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  if (!p1) return;
+  if (e.key === 'ArrowLeft') p1.move(-1);
+  if (e.key === 'ArrowRight') p1.move(1);
+  if (e.key === 'ArrowUp') p1.jump();
+  if (e.key === 'a') p1.attack('punch');
+  if (e.key === 's') p1.attack('kick');
+  if (e.key === 'd') p1.useSkill();
+  if (e.key === ' ') p1.block(true);
+});
+document.addEventListener('keyup', e => {
+  if (e.key === ' ') p1 && p1.block(false);
+});
+</script>
+</body>
+</html>
